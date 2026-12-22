@@ -794,7 +794,7 @@ app.post("/api/integrations/googlefit/fetch", async (req, res) => {
     if (result.refreshed) {
       await setGoogleFitTokens(userId, result.refreshed);
     }
-    res.json({ activities: result.activities });
+    res.json({ activities: result.activities, summary: result.summary ?? null });
   } catch (error) {
     if (error.status === 401 || error.status === 403 || /revoked|reconnect/i.test(error.message)) {
       return res.status(401).json({ message: error.message });
