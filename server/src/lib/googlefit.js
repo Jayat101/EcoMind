@@ -333,33 +333,45 @@ export async function fetchActivities(tokens, days = 14) {
   const startMs = endMs - Math.max(1, Number(days) || 1) * 24 * 60 * 60 * 1000;
 
   const sessions = await fetchSessions(valid.accessToken, startMs, endMs);
+  let dailySummaries = [];
+  let hasDailySummary = false;
+  try {
+    dailySummaries = await fetchDailyActivitySummaries(valid.accessToken, startMs, endMs);
+    hasDailySummary = true;
+  } catch (error) {
+    if (sessions.length === 0) throw error;
+    console.warn(`[Google Fit] Could not read daily activity totals alongside sessions (${error.message}).`);
+  }
+
+  let dailyDistances = [];
+  try {
+    dailyDistances = await fetchDailyDistances(valid.accessToken, startMs, endMs);
+  } catch (error) {
+    console.warn(`[Google Fit] Could not read daily distances; estimating from steps (${error.message}).`);
+  }
+
+  const totals = dailySummaries.reduce((sum, day) => {
+    const recordedDistance = dailyDistances.find((item) => item.startMs === day.startMs)?.distanceKm;
+    return {
+      steps: sum.steps + day.steps,
+      heartPoints: sum.heartPoints + day.heartPoints,
+      caloriesBurned: sum.caloriesBurned + day.caloriesBurned,
+      distanceKm: sum.distanceKm + (Number.isFinite(recordedDistance) && recordedDistance > 0
+        ? recordedDistance
+        : day.steps * 0.00076)
+    };
+  }, { steps: 0, heartPoints: 0, caloriesBurned: 0, distanceKm: 0 });
+  const summary = hasDailySummary ? {
+    steps: totals.steps,
+    heartPoints: totals.heartPoints,
+    caloriesBurned: totals.caloriesBurned,
+    distanceMiles: Number((totals.distanceKm / 1.60934).toFixed(2))
+  } : null;
+
   if (sessions.length === 0) {
-    const dailySummaries = await fetchDailyActivitySummaries(valid.accessToken, startMs, endMs);
-    let dailyDistances = [];
-    try {
-      dailyDistances = await fetchDailyDistances(valid.accessToken, startMs, endMs);
-    } catch (error) {
-      console.warn(`[Google Fit] Could not read daily distances; estimating from steps (${error.message}).`);
-    }
-    const totals = dailySummaries.reduce((sum, day) => {
-      const recordedDistance = dailyDistances.find((item) => item.startMs === day.startMs)?.distanceKm;
-      return {
-        steps: sum.steps + day.steps,
-        heartPoints: sum.heartPoints + day.heartPoints,
-        caloriesBurned: sum.caloriesBurned + day.caloriesBurned,
-        distanceKm: sum.distanceKm + (Number.isFinite(recordedDistance) && recordedDistance > 0
-          ? recordedDistance
-          : day.steps * 0.00076)
-      };
-    }, { steps: 0, heartPoints: 0, caloriesBurned: 0, distanceKm: 0 });
     return {
       activities: buildDailyStepActivities(dailySummaries, dailyDistances),
-      summary: {
-        steps: totals.steps,
-        heartPoints: totals.heartPoints,
-        caloriesBurned: totals.caloriesBurned,
-        distanceMiles: Number((totals.distanceKm / 1.60934).toFixed(2))
-      },
+      summary,
       refreshed: valid.accessToken !== tokens.accessToken ? valid : null
     };
   }
@@ -405,5 +417,5 @@ export async function fetchActivities(tokens, days = 14) {
     .filter((activity) => activity.durationMin >= 1)
     .sort((a, b) => (a.date < b.date ? 1 : -1));
 
-  return { activities, refreshed: valid.accessToken !== tokens.accessToken ? valid : null };
+  return { activities, summary, refreshed: valid.accessToken !== tokens.accessToken ? valid : null };
 }
