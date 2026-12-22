@@ -150,6 +150,7 @@ export default function ImportPanel({ userId, profile = {}, onImported }) {
   const [oauthSource, setOauthSource] = useState(null);
   const [rangeDays, setRangeDays] = useState(14);
   const [activities, setActivities] = useState([]);
+  const [fitSummary, setFitSummary] = useState(null);
   const [selected, setSelected] = useState(new Set());
   const [fetching, setFetching] = useState(false);
   const [hasFetched, setHasFetched] = useState(false);
@@ -200,6 +201,7 @@ export default function ImportPanel({ userId, profile = {}, onImported }) {
   async function handleFetch() {
     setFetching(true);
     setHasFetched(false);
+    setFitSummary(null);
     setResult(null);
     setError(null);
     let fetched = [];
@@ -209,6 +211,7 @@ export default function ImportPanel({ userId, profile = {}, onImported }) {
       if (sourceId === "google_fit") {
         try {
           const res = await fetchGoogleFitActivities(userId, rangeDays);
+          setFitSummary(res?.summary ?? null);
           if (Array.isArray(res?.activities)) {
             fetched.push(...res.activities);
           }
@@ -485,6 +488,22 @@ export default function ImportPanel({ userId, profile = {}, onImported }) {
                   : "Pick a sync window and fetch activities to preview them here."}
             </p>
           )}
+
+          {fitSummary ? (
+            <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4" aria-label="Google Fit totals for selected sync window">
+              {[
+                { label: "Steps", value: fitSummary.steps.toLocaleString() },
+                { label: "Calories", value: `${fitSummary.caloriesBurned.toLocaleString()} kcal` },
+                { label: "Heart Points", value: fitSummary.heartPoints.toLocaleString() },
+                { label: "Distance", value: `${fitSummary.distanceMiles.toFixed(2)} mi` }
+              ].map((item) => (
+                <div key={item.label} className="rounded-2xl bg-black/5 px-4 py-3 dark:bg-white/10">
+                  <p className="text-[10px] font-semibold uppercase tracking-wide text-black/45 dark:text-white/45">{item.label}</p>
+                  <p className="mt-1 text-lg font-bold text-black dark:text-white">{item.value}</p>
+                </div>
+              ))}
+            </div>
+          ) : null}
 
           {result ? (
             <motion.div

@@ -341,8 +341,25 @@ export async function fetchActivities(tokens, days = 14) {
     } catch (error) {
       console.warn(`[Google Fit] Could not read daily distances; estimating from steps (${error.message}).`);
     }
+    const totals = dailySummaries.reduce((sum, day) => {
+      const recordedDistance = dailyDistances.find((item) => item.startMs === day.startMs)?.distanceKm;
+      return {
+        steps: sum.steps + day.steps,
+        heartPoints: sum.heartPoints + day.heartPoints,
+        caloriesBurned: sum.caloriesBurned + day.caloriesBurned,
+        distanceKm: sum.distanceKm + (Number.isFinite(recordedDistance) && recordedDistance > 0
+          ? recordedDistance
+          : day.steps * 0.00076)
+      };
+    }, { steps: 0, heartPoints: 0, caloriesBurned: 0, distanceKm: 0 });
     return {
       activities: buildDailyStepActivities(dailySummaries, dailyDistances),
+      summary: {
+        steps: totals.steps,
+        heartPoints: totals.heartPoints,
+        caloriesBurned: totals.caloriesBurned,
+        distanceMiles: Number((totals.distanceKm / 1.60934).toFixed(2))
+      },
       refreshed: valid.accessToken !== tokens.accessToken ? valid : null
     };
   }
