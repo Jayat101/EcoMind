@@ -168,9 +168,12 @@ export async function askCoach({ digest, cards, history, question, fetchImpl = f
       body: JSON.stringify({
         systemInstruction,
         contents,
-        // NOTE: gemini-3.x spends several hundred hidden thinking tokens per
-        // call, so the cap must leave room for them plus the visible reply.
-        generationConfig: { temperature: 0.3, maxOutputTokens: 1200 }
+        // Use lower reasoning effort for short, data-grounded coaching answers.
+        // The output token limit includes hidden thinking tokens on Gemini 3.x.
+        generationConfig: {
+          maxOutputTokens: 1200,
+          thinkingConfig: { thinkingLevel: "LOW" }
+        }
       })
     });
     if (response.status === 429) {
@@ -186,7 +189,9 @@ export async function askCoach({ digest, cards, history, question, fetchImpl = f
     const data = await response.json();
     const text = (data?.candidates?.[0]?.content?.parts ?? []).map((part) => part.text ?? "").join("").trim();
     if (!text) {
-      console.warn(`[AI Coach] Gemini returned no text${data?.promptFeedback?.blockReason ? ` (blocked: ${data.promptFeedback.blockReason})` : "."}`);
+      const finishReason = data?.candidates?.[0]?.finishReason ?? "unknown";
+      const blockReason = data?.promptFeedback?.blockReason;
+      console.warn(`[AI Coach] Gemini returned no text (finish: ${finishReason}${blockReason ? `, blocked: ${blockReason}` : ""}).`);
       return { error: "provider" };
     }
     return { reply: text.slice(0, 2000) };
