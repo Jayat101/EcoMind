@@ -152,6 +152,7 @@ export default function ImportPanel({ userId, profile = {}, onImported }) {
   const [activities, setActivities] = useState([]);
   const [selected, setSelected] = useState(new Set());
   const [fetching, setFetching] = useState(false);
+  const [hasFetched, setHasFetched] = useState(false);
   const [importing, setImporting] = useState(false);
   const [result, setResult] = useState(null);
   const [error, setError] = useState(null);
@@ -198,6 +199,7 @@ export default function ImportPanel({ userId, profile = {}, onImported }) {
 
   async function handleFetch() {
     setFetching(true);
+    setHasFetched(false);
     setResult(null);
     setError(null);
     let fetched = [];
@@ -225,6 +227,7 @@ export default function ImportPanel({ userId, profile = {}, onImported }) {
 
     setActivities(fetched);
     setFetching(false);
+    setHasFetched(true);
   }
 
   function toggleActivity(id) {
@@ -436,9 +439,17 @@ export default function ImportPanel({ userId, profile = {}, onImported }) {
                             {activity.date} · {activity.sourceLabel}
                           </span>
                         </span>
-                        <span className="hidden w-20 text-right sm:block">
-                          <span className="block text-sm font-semibold text-black dark:text-white">{activity.distanceKm} km</span>
-                          <span className="block text-[10px] text-black/40 dark:text-white/40">~{activity.durationMin} min</span>
+                        <span className="hidden w-36 text-right sm:block">
+                          <span className="block text-sm font-semibold text-black dark:text-white">
+                            {activity.distanceUnit === "mi"
+                              ? `${(activity.distanceKm / 1.60934).toFixed(2)} mi`
+                              : `${activity.distanceKm} km`}
+                          </span>
+                          <span className="block text-[10px] text-black/40 dark:text-white/40">
+                            {activity.steps != null
+                              ? `${activity.steps.toLocaleString()} steps · ${activity.heartPoints ?? 0} HP · ${activity.caloriesBurned ?? 0} kcal`
+                              : `${activity.distanceEstimated ? "Estimated" : "Google Fit distance"} · ~${activity.durationMin} min`}
+                          </span>
                         </span>
                         <span
                           className={`w-16 rounded-full px-2.5 py-1 text-center text-[11px] font-bold ${
@@ -467,7 +478,11 @@ export default function ImportPanel({ userId, profile = {}, onImported }) {
             </>
           ) : (
             <p className="mt-6 rounded-2xl bg-black/5 dark:bg-white/10 px-4 py-6 text-center text-sm text-black/50 dark:text-white/50">
-              {fetching ? "Fetching your recent activity…" : "Pick a sync window and fetch activities to preview them here."}
+              {fetching
+                ? "Fetching your recent activity…"
+                : hasFetched
+                  ? "No Google Fit sessions or step totals were found in this date range. Try a longer sync window."
+                  : "Pick a sync window and fetch activities to preview them here."}
             </p>
           )}
 

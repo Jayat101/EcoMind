@@ -2,7 +2,10 @@ const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
 const FITNESS_API = "https://fitness.googleapis.com/fitness/v1";
 
-const SCOPE = "https://www.googleapis.com/auth/fitness.activity.read";
+const SCOPE = [
+  "https://www.googleapis.com/auth/fitness.activity.read",
+  "https://www.googleapis.com/auth/fitness.location.read"
+].join(" ");
 
 const ACTIVITY_MAP = {
   1: { vehicleType: "walk", label: "Walk", speedKmh: 4.8 },
@@ -33,7 +36,11 @@ function getConfig() {
 }
 
 export function isGoogleFitConfigured() {
-  return Boolean(process.env.GOOGLE_FIT_CLIENT_ID && process.env.GOOGLE_FIT_CLIENT_SECRET);
+  return Boolean(
+    process.env.GOOGLE_FIT_CLIENT_ID &&
+    process.env.GOOGLE_FIT_CLIENT_SECRET &&
+    process.env.GOOGLE_FIT_REDIRECT_URI
+  );
 }
 
 export function buildAuthUrl(userId) {
@@ -156,6 +163,170 @@ async function fetchSessions(accessToken, startMs, endMs) {
   return Array.isArray(data.session) ? data.session : [];
 }
 
+async function fetchSessionDistances(accessToken, startMs, endMs) {
+  const response = await fetch(`${FITNESS_API}/users/me/dataset:aggregate`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      aggregateBy: [{ dataTypeName: "com.google.distance.delta" }],
+      bucketBySession: { minDurationMillis: 1 },
+      startTimeMillis: startMs,
+      endTimeMillis: endMs
+    })
+  });
+
+  if (response.status === 401 || response.status === 403) {
+    const err = new Error("Google Fit distance access needs permission. Please reconnect and approve location/distance access.");
+    err.status = response.status;
+    throw err;
+  }
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    const err = new Error(data?.error?.message ?? `Google Fit distance API error (${response.status}).`);
+    err.status = response.status;
+    throw err;
+  }
+
+  const data = await response.json().catch(() => ({}));
+  return (data.bucket ?? []).map((bucket) => {
+    const meters = (bucket.dataset ?? [])
+      .flatMap((dataset) => dataset.point ?? [])
+      .flatMap((point) => point.value ?? [])
+      .reduce((sum, value) => sum + Number(value.fpVal ?? value.intVal ?? 0), 0);
+    return {
+      startMs: Number(bucket.startTimeMillis),
+      endMs: Number(bucket.endTimeMillis),
+      distanceKm: meters / 1000
+    };
+  });
+}
+
+async function fetchDailyActivitySummaries(accessToken, startMs, endMs) {
+  const dayMs = 24 * 60 * 60 * 1000;
+  const requestStartMs = Math.floor(startMs / dayMs) * dayMs;
+  const response = await fetch(`${FITNESS_API}/users/me/dataset:aggregate`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      aggregateBy: [
+        {
+          dataTypeName: "com.google.step_count.delta",
+          dataSourceId: "derived:com.google.step_count.delta:com.google.android.gms:estimated_steps"
+        },
+        { dataTypeName: "com.google.heart_minutes" },
+        { dataTypeName: "com.google.calories.expended" }
+      ],
+      bucketByTime: { durationMillis: dayMs },
+      startTimeMillis: requestStartMs,
+      endTimeMillis: endMs
+    })
+  });
+
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    const err = new Error(data?.error?.message ?? `Google Fit daily activity API error (${response.status}).`);
+    err.status = response.status;
+    throw err;
+  }
+
+  const data = await response.json().catch(() => ({}));
+  return (data.bucket ?? []).map((bucket) => {
+    let steps = 0;
+    let heartPoints = 0;
+    let caloriesBurned = 0;
+    for (const dataset of bucket.dataset ?? []) {
+      const source = String(dataset.dataSourceId ?? "");
+      for (const point of dataset.point ?? []) {
+        const values = point.value ?? [];
+        if (source.includes("step_count")) {
+          steps += values.reduce((sum, value) => sum + Number(value.intVal ?? 0), 0);
+        } else if (source.includes("heart_minutes")) {
+          heartPoints += Number(values[0]?.fpVal ?? values[0]?.intVal ?? 0);
+        } else if (source.includes("calories")) {
+          caloriesBurned += values.reduce((sum, value) => sum + Number(value.fpVal ?? value.intVal ?? 0), 0);
+        }
+      }
+    }
+    return {
+      startMs: Number(bucket.startTimeMillis),
+      steps: Math.round(steps),
+      heartPoints: Math.round(heartPoints),
+      caloriesBurned: Math.round(caloriesBurned)
+    };
+  });
+}
+
+async function fetchDailyDistances(accessToken, startMs, endMs) {
+  const dayMs = 24 * 60 * 60 * 1000;
+  const requestStartMs = Math.floor(startMs / dayMs) * dayMs;
+  const response = await fetch(`${FITNESS_API}/users/me/dataset:aggregate`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      aggregateBy: [{ dataTypeName: "com.google.distance.delta" }],
+      bucketByTime: { durationMillis: dayMs },
+      startTimeMillis: requestStartMs,
+      endTimeMillis: endMs
+    })
+  });
+
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    const err = new Error(data?.error?.message ?? `Google Fit daily distance API error (${response.status}).`);
+    err.status = response.status;
+    throw err;
+  }
+
+  const data = await response.json().catch(() => ({}));
+  return (data.bucket ?? []).map((bucket) => {
+    const meters = (bucket.dataset ?? [])
+      .flatMap((dataset) => dataset.point ?? [])
+      .flatMap((point) => point.value ?? [])
+      .reduce((sum, value) => sum + Number(value.fpVal ?? value.intVal ?? 0), 0);
+    return { startMs: Number(bucket.startTimeMillis), distanceKm: meters / 1000 };
+  });
+}
+
+function buildDailyStepActivities(summaries, distances = []) {
+  return summaries
+    .filter((summary) => summary.steps > 0)
+    .map((summary) => {
+      // Approximate an average adult step as 0.76 m; show the result as estimated.
+      const recordedDistance = distances.find((item) => item.startMs === summary.startMs)?.distanceKm;
+      const hasActualDistance = Number.isFinite(recordedDistance) && recordedDistance > 0;
+      const distanceKm = hasActualDistance
+        ? Number(recordedDistance.toFixed(2))
+        : Number((summary.steps * 0.00076).toFixed(2));
+      return {
+        id: `googlefit_steps_${summary.startMs}`,
+        date: toDateKey(summary.startMs),
+        source: "google_fit",
+        sourceLabel: "Google Fit",
+        kind: "walking",
+        name: `Daily steps · ${summary.steps.toLocaleString()} steps`,
+        vehicleType: "walk",
+        distanceKm,
+        distanceUnit: "mi",
+        distanceEstimated: !hasActualDistance,
+        durationMin: Math.max(1, Math.round(summary.steps / 100)),
+        steps: summary.steps,
+        heartPoints: summary.heartPoints,
+        caloriesBurned: summary.caloriesBurned,
+        emoji: "🚶"
+      };
+    })
+    .sort((a, b) => (a.date < b.date ? 1 : -1));
+}
+
 
 export async function fetchActivities(tokens, days = 14) {
   const valid = await getValidAccessToken(tokens);
@@ -163,6 +334,28 @@ export async function fetchActivities(tokens, days = 14) {
   const startMs = endMs - Math.max(1, Number(days) || 1) * 24 * 60 * 60 * 1000;
 
   const sessions = await fetchSessions(valid.accessToken, startMs, endMs);
+  if (sessions.length === 0) {
+    const dailySummaries = await fetchDailyActivitySummaries(valid.accessToken, startMs, endMs);
+    let dailyDistances = [];
+    try {
+      dailyDistances = await fetchDailyDistances(valid.accessToken, startMs, endMs);
+    } catch (error) {
+      console.warn(`[Google Fit] Could not read daily distances; estimating from steps (${error.message}).`);
+    }
+    return {
+      activities: buildDailyStepActivities(dailySummaries, dailyDistances),
+      refreshed: valid.accessToken !== tokens.accessToken ? valid : null
+    };
+  }
+
+  let distances = [];
+  try {
+    distances = await fetchSessionDistances(valid.accessToken, startMs, endMs);
+  } catch (error) {
+    // Distance is optional: keep importing sessions and estimate distance
+    // when the user has not granted location access or the endpoint fails.
+    console.warn(`[Google Fit] Could not read session distances; using estimates (${error.message}).`);
+  }
 
   const activities = sessions
     .map((session) => {
@@ -171,7 +364,13 @@ export async function fetchActivities(tokens, days = 14) {
       const meta = ACTIVITY_MAP[Number(session.activityType)] ?? DEFAULT_ACTIVITY;
 
       const durationHours = (end - start) / 3600000;
-      const distanceKm = Number((meta.speedKmh * durationHours).toFixed(2));
+      const sessionDistance = distances.find((distance) =>
+        distance.startMs === start && distance.endMs === end
+      );
+      const hasActualDistance = Number.isFinite(sessionDistance?.distanceKm) && sessionDistance.distanceKm > 0;
+      const distanceKm = hasActualDistance
+        ? Number(sessionDistance.distanceKm.toFixed(2))
+        : Number((meta.speedKmh * durationHours).toFixed(2));
 
       return {
         id: session.id ?? `googlefit_${start}`,
@@ -182,6 +381,7 @@ export async function fetchActivities(tokens, days = 14) {
         name: (session.name && session.name.trim() ? session.name.trim() : `${meta.label} session`),
         vehicleType: meta.vehicleType,
         distanceKm: Math.max(0, distanceKm),
+        distanceEstimated: !hasActualDistance,
         durationMin: Math.max(1, Math.round((end - start) / 60000)),
         emoji: meta.vehicleType === "bicycle" ? "🚴" : "🚶"
       };
