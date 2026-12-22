@@ -879,6 +879,19 @@ app.post("/api/prestige/:userId", async (req, res, next) => {
 });
 
 // --- AI coach chat: grounded Q&A over the user's own data ---
+app.get("/api/insights/chat/status/:userId", async (req, res, next) => {
+  try {
+    const profile = await getUser(req.params.userId);
+    if (!profile) {
+      return res.status(404).json({ message: "User not found." });
+    }
+    const quota = questionsRemaining(profile, utcDateKey());
+    res.json({ remaining: quota.remaining, limit: quota.limit, used: quota.used });
+  } catch (error) {
+    next(error);
+  }
+});
+
 app.post("/api/insights/chat", async (req, res, next) => {
   try {
     const { userId, message, history } = req.body ?? {};
@@ -930,7 +943,8 @@ app.post("/api/insights/chat", async (req, res, next) => {
         "no-data": "Log your first days of activity and then ask me anything.",
         "rate-limited": "Lots of people are asking right now — try again in a minute.",
         provider: "The AI coach stumbled — try again in a moment.",
-        unreachable: "Couldn't reach the AI coach — check your connection and retry."
+        timeout: "The AI coach took too long to respond — please retry.",
+        unreachable: "Couldn't reach the AI service — check your connection and retry."
       };
       return res.status(status).json({ message: messages[result.error] ?? "The AI coach is unavailable right now." });
     }

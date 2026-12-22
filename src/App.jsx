@@ -2,16 +2,9 @@ import { AnimatePresence, motion } from "framer-motion";
 import { Award, BarChart3, BookOpen, Bot, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Clock, Download, DownloadCloud, HelpCircle, Leaf, Loader2, Lock, LogIn, LogOut, Map as MapIcon, Palette, Plus, RotateCcw, Send, ShoppingBag, Snowflake, Sparkles, Star, Trophy, UserCheck, Users } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 
-import ActivityHistory from "./components/ActivityHistory.jsx";
-import AboutMissionModal from "./components/AboutMissionModal.jsx";
-import AuthModal from "./components/AuthModal.jsx";
-import DataEntryForm from "./components/DataEntryForm.jsx";
-import EditProfileModal from "./components/EditProfileModal.jsx";
-import LandingPage from "./components/LandingPage.jsx";
-import OnboardingModal from "./components/OnboardingModal.jsx";
 import ThemeToggle from "./components/ThemeToggle.jsx";
 import { usePremiumTheme } from "./hooks/usePremiumTheme.js";
-import { fetchDashboard, fetchEntries, resetUser, upsertUser, fetchUser, deleteCarbonEntry, redeemItem, prestigeUser, equipTitle, sendChatMessage, handleGoogleFitCallback, getTrackedTrips, saveTrackedTrip, deleteTrackedTrip, logTrackedTripToCarbon, changePassword } from "./services/api.js";
+import { fetchDashboard, fetchEntries, resetUser, upsertUser, fetchUser, deleteCarbonEntry, redeemItem, prestigeUser, equipTitle, sendChatMessage, getChatStatus, handleGoogleFitCallback, getTrackedTrips, saveTrackedTrip, deleteTrackedTrip, logTrackedTripToCarbon, changePassword } from "./services/api.js";
 
 
 const TravelAlternativesPanel = lazy(() => import("./components/TravelAlternativesPanel.jsx"));
@@ -19,6 +12,13 @@ const CommunityPanel = lazy(() => import("./components/CommunityPanel.jsx"));
 const ImportPanel = lazy(() => import("./components/ImportPanel.jsx"));
 const TripTracker = lazy(() => import("./components/TripTracker.jsx"));
 const TripHistory = lazy(() => import("./components/TripHistory.jsx"));
+const ActivityHistory = lazy(() => import("./components/ActivityHistory.jsx"));
+const AboutMissionModal = lazy(() => import("./components/AboutMissionModal.jsx"));
+const AuthModal = lazy(() => import("./components/AuthModal.jsx"));
+const DataEntryForm = lazy(() => import("./components/DataEntryForm.jsx"));
+const EditProfileModal = lazy(() => import("./components/EditProfileModal.jsx"));
+const LandingPage = lazy(() => import("./components/LandingPage.jsx"));
+const OnboardingModal = lazy(() => import("./components/OnboardingModal.jsx"));
 import { getBadgeCatalog, prestigeMultiplier, prestigeTitle, TOTAL_BADGE_COUNT } from "./services/badges.js";
 import { demoDashboard } from "./services/demoData.js";
 import { downloadItemPdf } from "./services/pdf.js";
@@ -438,8 +438,21 @@ function ForecastPanel({ forecast = [] }) {
   );
 }
 
+function readSavedChat(userId) {
+  if (typeof window === "undefined" || !userId) return [];
+  try {
+    const raw = window.localStorage.getItem(`ecomind_ai_chat_v1_${encodeURIComponent(userId)}`);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed)
+      ? parsed.filter((message) => message && ["user", "coach"].includes(message.role) && typeof message.text === "string").slice(-50)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
 function ChatPanel({ userId, isPremium, dailyLimit }) {
-  const [messages, setMessages] = useState([]);
+  const [messages, setMessages] = useState(() => readSavedChat(userId));
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -449,6 +462,29 @@ function ChatPanel({ userId, isPremium, dailyLimit }) {
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }, [messages, busy]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        `ecomind_ai_chat_v1_${encodeURIComponent(userId)}`,
+        JSON.stringify(messages.slice(-50))
+      );
+    } catch {
+      // Chat stays usable if browser storage is unavailable or full.
+    }
+  }, [messages, userId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    getChatStatus(userId)
+      .then((status) => {
+        if (!cancelled && typeof status?.remaining === "number") setRemaining(status.remaining);
+      })
+      .catch(() => {
+        if (!cancelled) setRemaining(null);
+      });
+    return () => { cancelled = true; };
+  }, [userId]);
 
   const left = remaining ?? dailyLimit;
 
@@ -461,7 +497,7 @@ function ChatPanel({ userId, isPremium, dailyLimit }) {
     setDraft("");
     setBusy(true);
     try {
-      const history = next.slice(-7, -1).map((msg) => ({ role: msg.role, text: msg.text }));
+      const history = next.slice(0, -1).filter((msg) => !msg.failed).slice(-6).map((msg) => ({ role: msg.role, text: msg.text }));
       const res = await sendChatMessage(userId, clean, history);
       setMessages((current) => [...current, { role: "coach", text: res.reply }]);
       if (typeof res?.remaining === "number") setRemaining(res.remaining);
@@ -1547,7 +1583,11 @@ export default function App() {
 
   // Render Landing Page if User is Not Logged In
   if (!currentUser) {
-    return <LandingPage onAuthenticated={handleAuthenticated} />;
+    return (
+      <Suspense fallback={<SectionLoader />}>
+        <LandingPage onAuthenticated={handleAuthenticated} />
+      </Suspense>
+    );
   }
 
   const isFreshAccount = (stats.carbonScore === 0 || stats.carbonScore == null) && (stats.recentWeeklyKg === 0 || stats.recentWeeklyKg == null);
@@ -1557,34 +1597,41 @@ export default function App() {
       <div className="ambient-core" />
       <div className="ambient-orbit" />
 
-      <OnboardingModal
-        isOpen={showOnboarding}
-        onClose={closeOnboarding}
-        onResetData={handleResetData}
-        onStartLogging={goToLog}
-      />
-
-      <AboutMissionModal isOpen={showAboutModal} onClose={() => setShowAboutModal(false)} />
-
-      <AuthModal
-        isOpen={showAuthModal}
-        onClose={() => setShowAuthModal(false)}
-        onAuthenticated={handleAuthenticated}
-        accounts={savedAccounts}
-        currentUserId={currentUser?.userId}
-        onSwitchAccount={handleSwitchAccount}
-      />
-
-      <EditProfileModal
-        isOpen={showEditProfile}
-        user={currentUser}
-        titles={profile?.titles ?? []}
-        equippedTitle={profile?.equippedTitle ?? null}
-        onClose={() => setShowEditProfile(false)}
-        onSave={handleUpdateProfile}
-        onEquipTitle={handleEquipTitle}
-        onChangePassword={handleChangePassword}
-      />
+      <Suspense fallback={null}>
+        {showOnboarding && (
+          <OnboardingModal
+            isOpen={showOnboarding}
+            onClose={closeOnboarding}
+            onResetData={handleResetData}
+            onStartLogging={goToLog}
+          />
+        )}
+        {showAboutModal && (
+          <AboutMissionModal isOpen={showAboutModal} onClose={() => setShowAboutModal(false)} />
+        )}
+        {showAuthModal && (
+          <AuthModal
+            isOpen={showAuthModal}
+            onClose={() => setShowAuthModal(false)}
+            onAuthenticated={handleAuthenticated}
+            accounts={savedAccounts}
+            currentUserId={currentUser?.userId}
+            onSwitchAccount={handleSwitchAccount}
+          />
+        )}
+        {showEditProfile && (
+          <EditProfileModal
+            isOpen={showEditProfile}
+            user={currentUser}
+            titles={profile?.titles ?? []}
+            equippedTitle={profile?.equippedTitle ?? null}
+            onClose={() => setShowEditProfile(false)}
+            onSave={handleUpdateProfile}
+            onEquipTitle={handleEquipTitle}
+            onChangePassword={handleChangePassword}
+          />
+        )}
+      </Suspense>
 
       <div className="grid min-h-[calc(100vh-0.5rem)] grid-cols-[64px_minmax(0,1fr)] gap-2 p-1.5 sm:min-h-[calc(100vh-2rem)] sm:grid-cols-[78px_minmax(0,1fr)] sm:gap-4 sm:p-2">
         <motion.aside
@@ -1875,34 +1922,38 @@ export default function App() {
               )}
 
               {activeSection === "log" && (
-                <DataEntryForm
-                  userId={activeUserId}
-                  editingEntry={editingEntry}
-                  prefill={logPrefill}
-                  onCancelEdit={() => setEditingEntry(null)}
-                  onSubmitted={() => {
-                    setEditingEntry(null);
-                    setLogPrefill(null);
-                    setRefreshKey((key) => key + 1);
-                    setActiveSection("overview");
-                  }}
-                />
+                <Suspense fallback={<SectionLoader />}>
+                  <DataEntryForm
+                    userId={activeUserId}
+                    editingEntry={editingEntry}
+                    prefill={logPrefill}
+                    onCancelEdit={() => setEditingEntry(null)}
+                    onSubmitted={() => {
+                      setEditingEntry(null);
+                      setLogPrefill(null);
+                      setRefreshKey((key) => key + 1);
+                      setActiveSection("overview");
+                    }}
+                  />
+                </Suspense>
               )}
 
               {activeSection === "history" && (
-                <ActivityHistory
-                  entries={entriesList}
-                  frozenDays={profile?.streakFrozenDays ?? []}
-                  onEdit={(entry) => {
-                    setEditingEntry(entry);
-                    setActiveSection("log");
-                  }}
-                  onDelete={async (entry) => {
-                    if (!entry?.id || !activeUserId) return;
-                    await deleteCarbonEntry(activeUserId, entry.id);
-                    setRefreshKey((key) => key + 1);
-                  }}
-                />
+                <Suspense fallback={<SectionLoader />}>
+                  <ActivityHistory
+                    entries={entriesList}
+                    frozenDays={profile?.streakFrozenDays ?? []}
+                    onEdit={(entry) => {
+                      setEditingEntry(entry);
+                      setActiveSection("log");
+                    }}
+                    onDelete={async (entry) => {
+                      if (!entry?.id || !activeUserId) return;
+                      await deleteCarbonEntry(activeUserId, entry.id);
+                      setRefreshKey((key) => key + 1);
+                    }}
+                  />
+                </Suspense>
               )}
 
               {activeSection === "insights" && (
@@ -1915,7 +1966,7 @@ export default function App() {
                       <ForecastPanel forecast={dashboard?.forecast ?? []} />
                     </div>
                   </div>
-                  <ChatPanel userId={activeUserId} isPremium={isPremium} dailyLimit={isPremium ? 10 : 5} />
+                  <ChatPanel key={activeUserId} userId={activeUserId} isPremium={isPremium} dailyLimit={isPremium ? 10 : 5} />
                   {isPremium ? (
                     <>
                       <PremiumBanner premiumUntil={premiumUntil} />

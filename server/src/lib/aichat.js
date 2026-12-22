@@ -152,7 +152,7 @@ function buildChatRequest(digest, cards, history, question) {
 
 // Sends one grounded question to the LLM. Returns { reply } or { error } —
 // never throws, so the endpoint can always degrade gracefully.
-export async function askCoach({ digest, cards, history, question, fetchImpl = fetch, timeoutMs = 20000 }) {
+export async function askCoach({ digest, cards, history, question, fetchImpl = fetch, timeoutMs = 45000 }) {
   const apiKey = process.env.GEMINI_API_KEY ?? "";
   if (!apiKey) return { error: "unconfigured" };
   if (!digest) return { error: "no-data" };
@@ -173,13 +173,29 @@ export async function askCoach({ digest, cards, history, question, fetchImpl = f
         generationConfig: { temperature: 0.3, maxOutputTokens: 1200 }
       })
     });
-    if (response.status === 429) return { error: "rate-limited" };
-    if (!response.ok) return { error: "provider" };
+    if (response.status === 429) {
+      console.warn("[AI Coach] Gemini rate limit reached (429).");
+      return { error: "rate-limited" };
+    }
+    if (!response.ok) {
+      const providerError = await response.json().catch(() => ({}));
+      const message = String(providerError?.error?.message ?? "").slice(0, 300);
+      console.error(`[AI Coach] Gemini returned HTTP ${response.status}${message ? `: ${message}` : "."}`);
+      return { error: "provider" };
+    }
     const data = await response.json();
     const text = (data?.candidates?.[0]?.content?.parts ?? []).map((part) => part.text ?? "").join("").trim();
-    if (!text) return { error: "provider" };
+    if (!text) {
+      console.warn(`[AI Coach] Gemini returned no text${data?.promptFeedback?.blockReason ? ` (blocked: ${data.promptFeedback.blockReason})` : "."}`);
+      return { error: "provider" };
+    }
     return { reply: text.slice(0, 2000) };
-  } catch {
+  } catch (error) {
+    if (error?.name === "AbortError") {
+      console.warn(`[AI Coach] Gemini request exceeded ${timeoutMs} ms.`);
+      return { error: "timeout" };
+    }
+    console.error(`[AI Coach] Gemini request failed: ${String(error?.message ?? error).slice(0, 300)}`);
     return { error: "unreachable" };
   } finally {
     clearTimeout(timer);

@@ -170,6 +170,11 @@ export async function sendChatMessage(userId, message, history = []) {
   }
 }
 
+export async function getChatStatus(userId) {
+  const { data } = await api.get(`/insights/chat/status/${encodeURIComponent(userId)}`);
+  return data;
+}
+
 // Verification / reset codes are only ever shown on screen in local
 // development. Production builds never reveal a code inline, even if a
 // response somehow carries one.
