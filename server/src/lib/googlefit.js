@@ -215,10 +215,7 @@ async function fetchDailyActivitySummaries(accessToken, startMs, endMs) {
     },
     body: JSON.stringify({
       aggregateBy: [
-        {
-          dataTypeName: "com.google.step_count.delta",
-          dataSourceId: "derived:com.google.step_count.delta:com.google.android.gms:estimated_steps"
-        },
+        { dataTypeName: "com.google.step_count.delta" },
         { dataTypeName: "com.google.heart_minutes" },
         { dataTypeName: "com.google.calories.expended" }
       ],
