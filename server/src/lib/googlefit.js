@@ -234,22 +234,24 @@ async function fetchDailyActivitySummaries(accessToken, startMs, endMs) {
 
   const data = await response.json().catch(() => ({}));
   return (data.bucket ?? []).map((bucket) => {
-    let steps = 0;
-    let heartPoints = 0;
-    let caloriesBurned = 0;
-    for (const dataset of bucket.dataset ?? []) {
-      const source = String(dataset.dataSourceId ?? "");
-      for (const point of dataset.point ?? []) {
-        const values = point.value ?? [];
-        if (source.includes("step_count")) {
-          steps += values.reduce((sum, value) => sum + Number(value.intVal ?? 0), 0);
-        } else if (source.includes("heart_minutes")) {
-          heartPoints += Number(values[0]?.fpVal ?? values[0]?.intVal ?? 0);
-        } else if (source.includes("calories")) {
-          caloriesBurned += values.reduce((sum, value) => sum + Number(value.fpVal ?? value.intVal ?? 0), 0);
-        }
-      }
-    }
+    // The aggregate API returns one dataset per aggregateBy item in request order.
+    // Its derived dataSourceId can be generic, so don't infer the type from that ID.
+    const [stepDataset, heartDataset, caloriesDataset] = bucket.dataset ?? [];
+    const steps = (stepDataset?.point ?? []).reduce(
+      (sum, point) => sum + Number(point.value?.[0]?.intVal ?? 0),
+      0
+    );
+    const heartPoints = (heartDataset?.point ?? []).reduce(
+      (sum, point) => sum + Number(point.value?.[0]?.fpVal ?? point.value?.[0]?.intVal ?? 0),
+      0
+    );
+    const caloriesBurned = (caloriesDataset?.point ?? []).reduce(
+      (sum, point) => sum + (point.value ?? []).reduce(
+        (pointSum, value) => pointSum + Number(value.fpVal ?? value.intVal ?? 0),
+        0
+      ),
+      0
+    );
     return {
       startMs: Number(bucket.startTimeMillis),
       steps: Math.round(steps),
